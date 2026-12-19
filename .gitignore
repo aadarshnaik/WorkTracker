@@ -1,0 +1,10 @@
+.DS_Store
+*.app/
+build/
+dist/
+.swiftpm/
+.build/
+*.xcuserstate
+*.zip
+board.json
+.env*

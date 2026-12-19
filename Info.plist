@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.worktracker.desktop</string>
+<key>CFBundleName</key><string>WorkTracker</string>
+<key>CFBundleExecutable</key><string>WorkTracker</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleIconFile</key><string>WorkTracker</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+</dict></plist>
