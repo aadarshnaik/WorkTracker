@@ -28,6 +28,7 @@ struct TaskTab: Codable, Identifiable, Equatable {
     var items: [ActionItem] = []
 
     var pending: [ActionItem] { items.filter { $0.parentID == nil && !$0.done } }
+    var openSubitemCount: Int { items.filter { $0.parentID != nil && !$0.done }.count }
     var completed: [ActionItem] { items.filter { $0.parentID == nil && $0.done } }
     func checklist(collapsed: Set<UUID> = []) -> [TaskRow] { rows(items.filter { $0.parentID == nil }, collapsed: collapsed) }
 

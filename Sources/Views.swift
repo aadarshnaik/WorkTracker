@@ -54,17 +54,12 @@ private let captionFont = Font.system(size: 11, weight: .semibold, design: .mono
 
 private struct TabStrip: View {
     @ObservedObject var store: Store
-    @State private var name = ""
     @State private var naming = false
     @State private var creating = false
     @State private var deleting = false
 
     var body: some View {
         let board = store.board
-        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let duplicate = board.tabs.contains {
-            (creating || $0.id != board.selectedID) && $0.name.caseInsensitiveCompare(clean) == .orderedSame
-        }
         HStack(spacing: 12) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -75,7 +70,7 @@ private struct TabStrip: View {
                                 store.change { $0.select(tab.id) }
                             } label: {
                                 Text(tab.name).font(.system(size: 14, weight: .semibold, design: .serif))
-                                    .lineLimit(1).padding(.horizontal, 12).frame(minWidth: 80, maxWidth: 170)
+                                    .lineLimit(1).fixedSize(horizontal: true, vertical: false).padding(.horizontal, 12).frame(minWidth: 80)
                                     .frame(height: 28).contentShape(Rectangle())
                             }.buttonStyle(.plain).help(tab.name)
                             .background(active ? Color(white: 0.93) : .white)
@@ -91,13 +86,11 @@ private struct TabStrip: View {
             }
             Button {
                 creating = true
-                name = ""
                 naming = true
             } label: { Label("New tab", systemImage: "plus") }
             Menu {
                 Button("Rename tab…") {
                     creating = false
-                    name = board.current.name
                     naming = true
                 }
                 Button("Delete tab…", role: .destructive) { deleting = true }.disabled(board.tabs.count == 1)
@@ -105,26 +98,56 @@ private struct TabStrip: View {
                 .menuStyle(.borderlessButton).fixedSize().help("Manage current tab")
         }
         .sheet(isPresented: $naming) {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(creating ? "New tab" : "Rename tab").font(heading(26))
-                TextField("Tab name", text: $name).textFieldStyle(.roundedBorder)
-                if duplicate { Text("That name is already in use.").font(.caption) }
-                HStack {
-                    Spacer()
-                    Button("Cancel") { naming = false }.keyboardShortcut(.cancelAction)
-                    Button(creating ? "Create" : "Rename") {
-                        store.change {
-                            if creating { $0.addTab(clean) } else { $0.current.name = clean }
-                        }
-                        if store.error == nil { naming = false }
-                    }.keyboardShortcut(.defaultAction).disabled(clean.isEmpty || duplicate)
-                }
-            }.padding(24).frame(width: 360).background(.white).tint(.black)
+            TabNameSheet(store: store, creating: creating)
         }
         .alert("Delete this tab?", isPresented: $deleting) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { store.change { $0.deleteCurrent() } }
         } message: { Text("“\(board.current.name)” and all its tasks and subtasks will be permanently deleted.") }
+    }
+}
+
+private struct TabNameSheet: View {
+    @ObservedObject var store: Store
+    let creating: Bool
+    @State private var name: String
+    @Environment(\.dismiss) private var dismiss
+
+    init(store: Store, creating: Bool) {
+        self.store = store
+        self.creating = creating
+        _name = State(initialValue: creating ? "" : store.board.current.name)
+    }
+
+    private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var duplicate: Bool {
+        store.board.tabs.contains {
+            (creating || $0.id != store.board.selectedID) && $0.name.caseInsensitiveCompare(title) == .orderedSame
+        }
+    }
+
+    private func save() {
+        let value = title
+        guard !value.isEmpty, !duplicate else { return }
+        store.change { board in
+            if creating { board.addTab(value) } else { board.current.name = value }
+        }
+        if store.error == nil { dismiss() }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(creating ? "New tab" : "Rename tab").font(heading(26))
+            TextField("Tab name", text: $name).textFieldStyle(.roundedBorder)
+            if duplicate { Text("That name is already in use.").font(.caption) }
+            if let error = store.error { Text(error).font(.caption) }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(creating ? "Create" : "Rename", action: save)
+                    .keyboardShortcut(.defaultAction).disabled(title.isEmpty || duplicate)
+            }
+        }.padding(24).frame(width: 360).background(.white).tint(.black)
     }
 }
 
@@ -139,11 +162,38 @@ struct AdminView: View {
     @State private var collapsed = Set<UUID>()
     @State private var revised = ""
     @FocusState private var focused: Bool
+    @FocusState private var titleFocused: Bool
 
     func add() {
         store.change { $0.current.add(draft) }
         if store.error == nil { drafts[store.board.selectedID] = nil }
         focused = true
+    }
+
+    private var cleanTitle: String {
+        revised.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func saveTitle(for task: ActionItem, keepOpen: Bool = false) {
+        let title = cleanTitle
+        if title.isEmpty {
+            if addingChild && !keepOpen { editing = nil }
+            return
+        }
+        store.change { board in
+            if addingChild { board.current.add(title, under: task.id) }
+            else if let i = board.current.items.firstIndex(where: { $0.id == task.id }) {
+                board.current.items[i].title = title
+            }
+        }
+        guard store.error == nil else { return }
+        collapsed.remove(task.id)
+        if keepOpen {
+            revised = ""
+            titleFocused = true
+        } else {
+            editing = nil
+        }
     }
 
     var body: some View {
@@ -156,9 +206,17 @@ struct AdminView: View {
                 }.buttonStyle(.plain).help("Toggle full screen").accessibilityLabel("Toggle full screen")
             }.padding(.leading, 44).padding(.trailing, 14).frame(height: 44)
             HStack(spacing: 12) {
-                Text(board.current.name).font(heading(22)).lineLimit(1).help(board.current.name)
-                Text("\(board.current.pending.count) OPEN  ·  \(board.current.completed.count) DONE")
-                    .font(captionFont).fixedSize()
+                Text("Work Items").font(heading(22)).lineLimit(1).minimumScaleFactor(0.65).layoutPriority(1)
+                let count = board.current.openSubitemCount
+                let subitems = "\(count) \(count == 1 ? "SUBITEM" : "SUBITEMS") OPEN"
+                let open = "\(board.current.pending.count) OPEN"
+                let done = "\(board.current.completed.count) DONE"
+                ViewThatFits(in: .horizontal) {
+                    Text("\(open) · \(subitems) · \(done)").fixedSize()
+                    Text("\(open) · \(subitems)\n\(done)").fixedSize()
+                }
+                .font(captionFont)
+                .help("Open subitems include every nesting level, even in collapsed lists.")
                 Divider().frame(height: 18)
                 TextField("Add a work item", text: Binding(get: { drafts[board.selectedID] ?? "" }, set: { drafts[board.selectedID] = $0 }))
                     .textFieldStyle(.plain).focused($focused).onSubmit(add)
@@ -172,12 +230,15 @@ struct AdminView: View {
             }
             if let error = store.error { Text(error).bold().textSelection(.enabled) }
             if board.current.items.isEmpty {
-                ContentUnavailableView("No work items yet", systemImage: "checklist", description: Text("Type a task above and press Return to add it to this tab."))
+                Label("Add your first work item above and press Return.", systemImage: "checklist")
+                    .font(.system(size: 14, design: .serif)).foregroundStyle(.secondary)
+                    .padding(.leading, 46).padding(.top, 14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 checklist(board.current)
             }
         }
-        .frame(minWidth: 520, minHeight: 300)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(NotebookPaper().padding(.leading, -6))
         .foregroundStyle(.black).tint(.black)
         .environment(\.colorScheme, .light)
@@ -187,22 +248,25 @@ struct AdminView: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text(addingChild ? "Add subtask" : "Edit work item").font(heading(27))
                 if addingChild { Label(task.title, systemImage: "arrow.turn.down.right").lineLimit(2) }
-                TextField("Task title", text: $revised).textFieldStyle(.roundedBorder)
+                TextField("Task title", text: $revised)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($titleFocused)
+                    .onAppear { titleFocused = true }
+                if let error = store.error { Text(error).font(.caption) }
                 HStack {
-                    Spacer()
                     Button("Cancel") { editing = nil }.keyboardShortcut(.cancelAction)
-                    Button(addingChild ? "Add subtask" : "Save") {
-                        let clean = revised.trimmingCharacters(in: .whitespacesAndNewlines)
-                        store.change { board in
-                            if addingChild { board.current.add(clean, under: task.id) }
-                            else if let i = board.current.items.firstIndex(where: { $0.id == task.id }) {
-                                board.current.items[i].title = clean
-                            }
-                        }
-                        collapsed.remove(task.id)
-                        editing = nil
-                    }.keyboardShortcut(.defaultAction)
-                        .disabled(revised.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Spacer()
+                    if addingChild {
+                        Button("Save and add") { saveTitle(for: task, keepOpen: true) }
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(cleanTitle.isEmpty)
+                        Button("Done") { saveTitle(for: task) }
+                            .keyboardShortcut(.return, modifiers: .command)
+                    } else {
+                        Button("Save") { saveTitle(for: task) }
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(cleanTitle.isEmpty)
+                    }
                 }
             }.padding(24).frame(width: 400).background(.white).tint(.black).environment(\.colorScheme, .light)
         }
